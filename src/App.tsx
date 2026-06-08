@@ -1,51 +1,205 @@
-import { useState } from "preact/hooks";
-import preactLogo from "./assets/preact.svg";
-import { invoke } from "@tauri-apps/api/core";
-import "./App.css";
+import { useState, useCallback } from 'preact/hooks';
+import Sidebar from './components/Sidebar';
+import Terminal from './components/Terminal';
+import ChatPanel from './components/ChatPanel';
+import ServerModal from './components/ServerModal';
+import type { ServerConfig, ChatSession, ChatMessage } from './types';
+import './App.css';
 
-function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
+let idCounter = 0;
+const genId = () => String(++idCounter);
 
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
-  }
+// AI mock reply
+const AI_REPLIES = [
+  '收到！让我来帮你分析一下这个问题。',
+  '好的，这是一个常见的运维场景。建议你先检查日志文件。',
+  '根据我的分析，这个问题可能与网络配置有关。请检查 `/etc/network/interfaces`。',
+  '你可以尝试以下命令：\n```\nsudo systemctl restart sshd\nsudo journalctl -u sshd -f\n```',
+  '这个错误通常是由权限不足导致的，建议使用 `sudo` 执行相关命令。',
+  '已为你生成排查方案，请按步骤操作并反馈结果。',
+  '建议先备份数据，然后进行以下操作...',
+  '从日志来看，服务已经恢复正常运行了。',
+];
+
+export default function App() {
+  // Server state
+  const [servers, setServers] = useState<ServerConfig[]>([]);
+  const [currentServer, setCurrentServer] = useState<ServerConfig | null>(null);
+  const [modalServer, setModalServer] = useState<ServerConfig | null | undefined>(undefined);
+
+  // Chat state
+  const [chatSessions, setChatSessions] = useState<ChatSession[]>([]);
+  const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
+
+  // Resize state
+  const [sidebarWidth, setSidebarWidth] = useState(260);
+  const [chatWidth, setChatWidth] = useState(360);
+
+  const currentSession = chatSessions.find((s) => s.id === currentSessionId) || null;
+
+  // ---- Server CRUD ----
+  const handleSaveServer = useCallback(
+    (data: Omit<ServerConfig, 'id'>) => {
+      if (modalServer && modalServer.id) {
+        // Edit
+        setServers((prev) =>
+          prev.map((s) => (s.id === modalServer.id ? { ...s, ...data } : s))
+        );
+        if (currentServer?.id === modalServer.id) {
+          setCurrentServer({ ...modalServer, ...data });
+        }
+      } else {
+        // Add
+        const newServer: ServerConfig = { id: genId(), ...data };
+        setServers((prev) => [...prev, newServer]);
+      }
+      setModalServer(undefined);
+    },
+    [modalServer, currentServer]
+  );
+
+  const handleDeleteServer = useCallback(
+    (id: string) => {
+      setServers((prev) => prev.filter((s) => s.id !== id));
+      if (currentServer?.id === id) {
+        setCurrentServer(null);
+      }
+    },
+    [currentServer]
+  );
+
+  // ---- Chat ----
+  const handleNewSession = useCallback(() => {
+    const session: ChatSession = {
+      id: genId(),
+      title: `新对话 ${chatSessions.length + 1}`,
+      messages: [],
+      agent: 'general',
+    };
+    setChatSessions((prev) => [...prev, session]);
+    setCurrentSessionId(session.id);
+  }, [chatSessions.length]);
+
+  const handleSendMessage = useCallback(
+    (content: string) => {
+      if (!currentSessionId) {
+        // Auto-create session
+        handleNewSession();
+      }
+
+      const userMsg: ChatMessage = {
+        id: genId(),
+        role: 'user',
+        content,
+        timestamp: Date.now(),
+      };
+
+      const aiMsg: ChatMessage = {
+        id: genId(),
+        role: 'assistant',
+        content: AI_REPLIES[Math.floor(Math.random() * AI_REPLIES.length)],
+        timestamp: Date.now() + 500,
+      };
+
+      setChatSessions((prev) => {
+        const targetId = currentSessionId || prev[prev.length - 1]?.id;
+        return prev.map((s) =>
+          s.id === targetId
+            ? {
+                ...s,
+                messages: [...s.messages, userMsg, aiMsg],
+                title:
+                  s.messages.length === 0
+                    ? content.slice(0, 20) + (content.length > 20 ? '...' : '')
+                    : s.title,
+              }
+            : s
+        );
+      });
+
+      if (!currentSessionId) {
+        // Will be the last session
+        setCurrentSessionId(null); // trigger re-read
+      }
+    },
+    [currentSessionId, handleNewSession]
+  );
+
+  // ---- Resize handlers ----
+  const handleSidebarResize = useCallback((e: MouseEvent) => {
+    const startX = e.clientX;
+    const startWidth = sidebarWidth;
+    const onMove = (ev: MouseEvent) => {
+      const delta = ev.clientX - startX;
+      setSidebarWidth(Math.max(180, Math.min(400, startWidth + delta)));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }, [sidebarWidth]);
+
+  const handleChatResize = useCallback((e: MouseEvent) => {
+    const startX = e.clientX;
+    const startWidth = chatWidth;
+    const onMove = (ev: MouseEvent) => {
+      const delta = startX - ev.clientX;
+      setChatWidth(Math.max(280, Math.min(500, startWidth + delta)));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }, [chatWidth]);
 
   return (
-    <main class="container">
-      <h1>Welcome to Tauri + Preact</h1>
-
-      <div class="row">
-        <a href="https://vitejs.dev" target="_blank">
-          <img src="/vite.svg" class="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" class="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://preactjs.com" target="_blank">
-          <img src={preactLogo} class="logo preact" alt="Preact logo" />
-        </a>
-      </div>
-      <p>Click on the Tauri, Vite, and Preact logos to learn more.</p>
-
-      <form
-        class="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onInput={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
+    <div class="app">
+      {/* Left Sidebar */}
+      <div class="sidebar-wrap" style={{ width: sidebarWidth + 'px' }}>
+        <Sidebar
+          servers={servers}
+          currentServer={currentServer}
+          onSelect={setCurrentServer}
+          onAdd={() => setModalServer(null)}
+          onEdit={setModalServer}
+          onDelete={handleDeleteServer}
         />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
-    </main>
+      </div>
+
+      {/* Sidebar resize handle */}
+      <div class="resize-handle" onMouseDown={handleSidebarResize}></div>
+
+      {/* Center Terminal */}
+      <div class="center-area">
+        <Terminal server={currentServer} />
+      </div>
+
+      {/* Chat resize handle */}
+      <div class="resize-handle" onMouseDown={handleChatResize}></div>
+
+      {/* Right Chat Panel */}
+      <div class="chat-wrap" style={{ width: chatWidth + 'px' }}>
+        <ChatPanel
+          sessions={chatSessions}
+          currentSession={currentSession}
+          onNewSession={handleNewSession}
+          onSwitchSession={setCurrentSessionId}
+          onSendMessage={handleSendMessage}
+        />
+      </div>
+
+      {/* Server Modal */}
+      {modalServer !== undefined && (
+        <ServerModal
+          server={modalServer}
+          onSave={handleSaveServer}
+          onClose={() => setModalServer(undefined)}
+        />
+      )}
+    </div>
   );
 }
-
-export default App;
