@@ -1,13 +1,30 @@
-import { useState, useCallback } from 'preact/hooks';
+import { useState, useCallback, useEffect } from 'preact/hooks';
 import Sidebar from './components/Sidebar';
 import Terminal from './components/Terminal';
 import ChatPanel from './components/ChatPanel';
 import ServerModal from './components/ServerModal';
-import type { ServerConfig, ChatSession, ChatMessage } from './types';
+import SettingsPanel from './components/SettingsPanel';
+import ActivityBar from './components/ActivityBar';
+import type { ActivityPanel } from './components/ActivityBar';
+import type { ServerConfig, ChatSession, ChatMessage, AppSettings } from './types';
+import { DEFAULT_SETTINGS } from './types';
 import './App.css';
 
 let idCounter = 0;
 const genId = () => String(++idCounter);
+
+// Load settings from localStorage
+function loadSettings(): AppSettings {
+  try {
+    const raw = localStorage.getItem('aishell_settings');
+    if (raw) return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+  } catch {}
+  return DEFAULT_SETTINGS;
+}
+
+function saveSettings(s: AppSettings) {
+  localStorage.setItem('aishell_settings', JSON.stringify(s));
+}
 
 // AI mock reply
 const AI_REPLIES = [
@@ -30,6 +47,27 @@ export default function App() {
   // Chat state
   const [chatSessions, setChatSessions] = useState<ChatSession[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
+
+  // Settings state
+  const [settings, setSettings] = useState<AppSettings>(loadSettings);
+
+  const handleSettingsChange = useCallback((partial: Partial<AppSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...partial };
+      saveSettings(next);
+      return next;
+    });
+  }, []);
+
+  // Apply theme & font size to root
+  useEffect(() => {
+    const root = document.documentElement;
+    root.setAttribute('data-theme', settings.theme);
+    root.style.setProperty('--app-font-size', settings.fontSize + 'px');
+  }, [settings.theme, settings.fontSize]);
+
+  // Activity bar state
+  const [activePanel, setActivePanel] = useState<ActivityPanel | null>('servers');
 
   // Resize state
   const [sidebarWidth, setSidebarWidth] = useState(260);
@@ -125,6 +163,11 @@ export default function App() {
     [currentSessionId, handleNewSession]
   );
 
+  // ---- Activity bar ----
+  const handleTogglePanel = useCallback((panel: ActivityPanel) => {
+    setActivePanel((prev) => (prev === panel ? null : panel));
+  }, []);
+
   // ---- Resize handlers ----
   const handleSidebarResize = useCallback((e: MouseEvent) => {
     const startX = e.clientX;
@@ -159,19 +202,31 @@ export default function App() {
   return (
     <div class="app">
       {/* Left Sidebar */}
-      <div class="sidebar-wrap" style={{ width: sidebarWidth + 'px' }}>
-        <Sidebar
-          servers={servers}
-          currentServer={currentServer}
-          onSelect={setCurrentServer}
-          onAdd={() => setModalServer(null)}
-          onEdit={setModalServer}
-          onDelete={handleDeleteServer}
-        />
-      </div>
+      {activePanel === 'servers' && (
+        <>
+          <div class="sidebar-wrap" style={{ width: sidebarWidth + 'px' }}>
+            <Sidebar
+              servers={servers}
+              currentServer={currentServer}
+              onSelect={setCurrentServer}
+              onAdd={() => setModalServer(null)}
+              onEdit={setModalServer}
+              onDelete={handleDeleteServer}
+            />
+          </div>
+          <div class="resize-handle" onMouseDown={handleSidebarResize}></div>
+        </>
+      )}
 
-      {/* Sidebar resize handle */}
-      <div class="resize-handle" onMouseDown={handleSidebarResize}></div>
+      {/* Settings Panel */}
+      {activePanel === 'settings' && (
+        <>
+          <div class="sidebar-wrap" style={{ width: sidebarWidth + 'px' }}>
+            <SettingsPanel settings={settings} onChange={handleSettingsChange} />
+          </div>
+          <div class="resize-handle" onMouseDown={handleSidebarResize}></div>
+        </>
+      )}
 
       {/* Center Terminal */}
       <div class="center-area">
@@ -191,6 +246,9 @@ export default function App() {
           onSendMessage={handleSendMessage}
         />
       </div>
+
+      {/* Activity Bar - far right */}
+      <ActivityBar activePanel={activePanel} onToggle={handleTogglePanel} />
 
       {/* Server Modal */}
       {modalServer !== undefined && (
